@@ -1,0 +1,48 @@
+name: Daily SSL Expiry Checker
+
+on:
+  schedule:
+    - cron: '0 4 * * *' # Every day at 9:30 AM IST
+  workflow_dispatch:
+
+jobs:
+  check-and-alert:
+    runs-on: ubuntu-latest
+    outputs:
+      should_alert: ${{ steps.check.outputs.should_alert }}
+      days_left: ${{ steps.check.outputs.days_left }}
+    steps:
+      - id: check
+        run: |
+          DOMAIN="chn-api.host360.ai"
+          EXPIRY_DATE=$(echo | openssl s_client -connect "${DOMAIN}:443" -servername "${DOMAIN}" 2>/dev/null | openssl x509 -noout -enddate | cut -d= -f2)
+          EXPIRY_EPOCH=$(date -d "$EXPIRY_DATE" +%s)
+          CURRENT_EPOCH=$(date +%s)
+          DAYS_REMAINING=$(( (EXPIRY_EPOCH - CURRENT_EPOCH) / 86400 ))
+          
+          if [ "$DAYS_REMAINING" -le 30 ]; then
+            echo "should_alert=true" >> $GITHUB_OUTPUT
+            echo "days_left=$DAYS_REMAINING" >> $GITHUB_OUTPUT
+          else
+            echo "should_alert=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Send Email Notification
+        if: steps.check.outputs.should_alert == 'true'
+        uses: dawidd6/action-send-mail@v3
+        with:
+          # You can quickly set up a free SendGrid/Mailgun account for the SMTP tokens
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: 465
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "ALERT: SSL Certificate Expiry Warning for chn-api.host360.ai"
+          to: 564af587.host360.ai@in.teams.ms
+          from: SSL Monitor <monitor@host360.ai>
+          body: |
+            Attention Team,
+            
+            The SSL certificate for chn-api.host360.ai is expiring in ${{ steps.check.outputs.days_left }} days.
+            Please renew the certificate as soon as possible to avoid downtime.
+            
+            This is an automated daily alert.
